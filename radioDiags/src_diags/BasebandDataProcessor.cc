@@ -876,6 +876,7 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
   BasebandDataProcessor *mePtr;
   size_t count;
+  size_t bufferIndex;
   bool done;
   int16_t *inputBufferPtr;
   fd_set readFds;
@@ -911,7 +912,7 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
       // Read the baseband data into the buffer.
-      count = read(mePtr->socketDescriptor, inputBufferPtr,PCM_BLOCK_SIZE*2);
+      count = read(mePtr->socketDescriptor,inputBufferPtr,PCM_BLOCK_SIZE*2);
 
       // Link partner closed the TCP connection.
       if (count == 0)
@@ -919,6 +920,20 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
         // Bail out.
         done = true;
       } // if
+      else
+      {
+        // All bytes weren't read to fill the buffer?
+        if (count < PCM_BLOCK_SIZE*2)
+        {
+          // Reference the position where to store the remaining bytes.
+          bufferIndex = count;
+
+          // Read the remaining bytes to fill the buffer.
+          count = read(mePtr->socketDescriptor,
+                       inputBufferPtr+bufferIndex,
+                       (PCM_BLOCK_SIZE*2) - bufferIndex);
+        } // if
+      } // else
     } // if
   } // while */
 
