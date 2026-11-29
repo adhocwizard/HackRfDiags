@@ -8,7 +8,10 @@
 #include <unistd.h>
 #include <string.h>
 
+#include "TcpServer.h"
 #include "BasebandDataProcessor.h"
+
+static BasebandDataProcessor *mePtr;
 
 //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 // This table is used for computing the starting index of the
@@ -21,6 +24,39 @@ static int pcmReaderStartIndexTable[PCM_RING_SIZE] =
 //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
 extern void nprintf(FILE *s,const char *formatPtr, ...);
+
+/**************************************************************************
+
+  Name: connectCallback
+
+  Purpose: The purpose of this function is to handle remote connection
+  events from a TcpServer object.
+
+  Calling Sequence: connectCallback(socketDescripTor)
+
+  Inputs:
+  
+    socketDescripTor - A file descriptor associated with the remote
+    connection.
+  
+  Outputs:
+  
+    None.
+  
+**************************************************************************/
+void BasebandDataProcessor::connectCallback(int socketDescriptor)
+{
+
+  // Save for the reader provcedure to use.
+  mePtr->socketDescriptor = socketDescriptor;
+
+  // Create the baseband reader thread.
+  pthread_create(&mePtr->basebandReaderThread,0,
+                 (void *(*)(void *))basebandReaderProcedure,mePtr);
+
+  return;
+
+} // connectCallback
 
 /**************************************************************************
 
@@ -43,6 +79,9 @@ extern void nprintf(FILE *s,const char *formatPtr, ...);
 BasebandDataProcessor::BasebandDataProcessor(void)
 {
   int i;
+
+  // Reference this object.
+  mePtr = this;
 
   // Ensure that we don't have any dangling pointers.
   amModulatorPtr = 0;
@@ -305,9 +344,8 @@ void BasebandDataProcessor::start(void)
 
   if (streamState == Idle)
   {
-    // Create the baseband reader thread.
-    pthread_create(&basebandReaderThread,0,
-                   (void *(*)(void *))basebandReaderProcedure,this);
+    // Instantiate a TCP server object.
+    networkInterfacePtr = new TcpServer(36000,connectCallback);
 
     // Indicate that the system is streaming.
     streamState = Running;
@@ -345,6 +383,9 @@ void BasebandDataProcessor::stop(void)
 
     // Wait for thread to terminate.
     pthread_join(basebandReaderThread,0);
+
+    // We're done with this.
+    delete networkInterfacePtr;
 
     // Indicate that the system is no longer streaming.
     streamState = Idle;
@@ -835,6 +876,7 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
   BasebandDataProcessor *mePtr;
   size_t count;
+  bool done;
   int16_t *inputBufferPtr;
   fd_set readFds;
   struct timeval timeout;
@@ -848,17 +890,20 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
   // Allow this thread to run.
   mePtr->timeTostopReaderThread  = false;
 
-  while (!mePtr->timeTostopReaderThread)
+  // Set up for loop entey.
+  done = false;
+
+  while ((!done) && (!mePtr->timeTostopReaderThread))
   {
-    // Watch stdin (fd 0) to see when it has input.
+    // Watch the socket descriptor to see when it has input.
     FD_ZERO(&readFds);
-    FD_SET(0,&readFds);
+    FD_SET(mePtr->socketDescriptor,&readFds);
 
     // Wait up to 5 milliseconds.
     timeout.tv_sec = 0;
     timeout.tv_usec = 5000;
 
-    status = select(1,&readFds,NULL,NULL,&timeout);
+    status = select(mePtr->socketDescriptor+1,&readFds,NULL,NULL,&timeout);
 
     if (status > 0)
     {
@@ -866,11 +911,21 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
       // Read the baseband data into the buffer.
-      count = fread(inputBufferPtr,2,PCM_BLOCK_SIZE,stdin);
+      count = read(mePtr->socketDescriptor, inputBufferPtr,PCM_BLOCK_SIZE*2);
+
+      // Link partner closed the TCP connection.
+      if (count == 0)
+      {
+        // Bail out.
+        done = true;
+      } // if
     } // if
   } // while */
 
   fprintf(stderr,"Exiting Baseband Reader.\n");
+
+  // Notify the TCP server of a link disconnection.
+  mePtr->networkInterfacePtr->peerDisconnected();
 
   pthread_exit(0);
 

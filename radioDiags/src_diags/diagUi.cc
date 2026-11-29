@@ -262,7 +262,7 @@ void diagUi_start(int networkPort)
   // allow things to run
   diagUi_timeToExit = false;
 
-  // Instiate a TCP server object.
+  // Instantiate a TCP server object.
   networkInterfacePtr = new TcpServer(networkPort,connectCallback);
 
   return;
@@ -2986,7 +2986,7 @@ static void userInterfaceProcedure(void *arg)
     } // if
   } // while */
 
-  // NOtify the TCP server of a link disconnection.
+  // Notify the TCP server of a link disconnection.
   networkInterfacePtr->peerDisconnected();
 
   // Release resources.

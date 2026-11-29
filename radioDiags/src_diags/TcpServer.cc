@@ -332,7 +332,6 @@ void TcpServer::serverProcedure(void *arg)
                 (sockaddr *)&mePtr->addr,
                 &mePtr->clientAddressLength);
 
-
       if (mePtr->connectFileDescriptor == -1)
       {
         if (errno == EINTR)
@@ -348,6 +347,7 @@ void TcpServer::serverProcedure(void *arg)
 
     // We're done with this connection.
     close(mePtr->connectFileDescriptor);
+    mePtr->connectFileDescriptor = 0;
 
   } // while
 
