@@ -20,8 +20,8 @@
 
 struct pcmBufferEntry_t
 {
-  uint32_t length;
-  int16_t buffer[PCM_RING_SIZE][PCM_BLOCK_SIZE];
+  uint32_t sampleCount;
+  int16_t buffer[PCM_BLOCK_SIZE];
 };
 
 class BasebandDataProcessor
@@ -52,10 +52,10 @@ private:
   // Utility functions.
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
   // The returned buffer will be filled with PCM data.
-  int16_t *getNextUnfilledBuffer(void);
+  pcmBufferEntry_t *getNextUnfilledBuffer(void);
 
   // Retrieve the next buffer of PCM data.
-  int16_t *getNextFilledBuffer(void);
+  pcmBufferEntry_t  *getNextFilledBuffer(void);
 
   // This method coordinates the modulation process.
   void modulateBasebandData(int8_t *bufferPtr,uint32_t bufferLength);
@@ -79,11 +79,11 @@ private:
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
   uint32_t pcmWriterIndex;
   uint32_t pcmReaderIndex;
-  pcmBufferEntry_t *pcmBufferRing[PCM_RING_SIZE];
+  pcmBufferEntry_t pcmBufferRing[PCM_RING_SIZE];
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
   // This buffer is used when the live source is idle.
-  int16_t zeroPcmBuffer[PCM_BLOCK_SIZE];
+  pcmBufferEntry_t zeroPcmBuffer;
 
   // The ring statistics provide a means to determine system health.
   uint32_t buffersProduced;

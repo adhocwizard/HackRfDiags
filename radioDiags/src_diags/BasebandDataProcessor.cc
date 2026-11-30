@@ -62,6 +62,15 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   // Indicate that the system is idle.
   streamState = Idle;
 
+  // Make sure the buffer has PCM values of zero amplitude.
+  for (i = 0; i < PCM_BLOCK_SIZE; i++)
+  {
+    zeroPcmBuffer.buffer[i] = 0;
+  } // for
+
+  // Indicate a full buffer.
+  zeroPcmBuffer.sampleCount = PCM_BLOCK_SIZE;
+
   // Set the ring index to a sane value.
   pcmWriterIndex = PCM_RING_SIZE - 1;
   pcmReaderIndex = pcmReaderStartIndexTable[pcmWriterIndex];
@@ -401,7 +410,7 @@ void BasebandDataProcessor::getIqData(int8_t *bufferPtr,int32_t byteCount)
     bufferPtr - A pointer to a block of data to be filled with data.
 
 *****************************************************************************/
-int16_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
+pcmBufferEntry_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
 {
   pcmBufferEntry_t  *bufferPtr;
 
@@ -467,7 +476,7 @@ int16_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
     bufferPtr - A pointer to a block of data.
 
 *****************************************************************************/
-int16_t * BasebandDataProcessor::getNextFilledBuffer(void)
+pcmBufferEntry_t * BasebandDataProcessor::getNextFilledBuffer(void)
 {
   uint32_t ringOutputIndex;
   pcmBufferEntry_t  *bufferPtr;
@@ -585,7 +594,7 @@ int16_t * BasebandDataProcessor::getNextFilledBuffer(void)
   else
   {
     // Set the buffer pointer to something sane.
-    bufferPtr = zeroPcmBuffer;
+    bufferPtr = &zeroPcmBuffer;
   } // else
 
   return (bufferPtr);
@@ -637,7 +646,7 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     {
       // Modulate as an AM signal.
       amModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                 inputBufferPtr->byteCount * 2,
+                                 inputBufferPtr->sampleCount,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -647,7 +656,7 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     {
       // Modulate as an FM signal.
       fmModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                 inputBufferPtr->byteCount * 2,
+                                 inputBufferPtr->sampleCount,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -656,8 +665,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case WbFm:
     {
       // Modulate as a wideband FM signal.
-      wbFmModulatorPtr->acceptData(inputBufferPtr,
-                                  inputBufferPtr->byteCount * 2,
+      wbFmModulatorPtr->acceptData(inputBufferPtr->buffer,
+                                   inputBufferPtr->sampleCount,
                                    bufferPtr,
                                    &outputBufferLength);
       break;
@@ -667,8 +676,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Usb:
     {
       // Modulate as a single sideband signal.
-      ssbModulatorPtr->acceptData(inputBufferPtr,
-                                  inputBufferPtr->byteCount * 2,
+      ssbModulatorPtr->acceptData(inputBufferPtr->buffer,
+                                  inputBufferPtr->sampleCount,
                                   bufferPtr,
                                   &outputBufferLength);
       break;
@@ -854,9 +863,10 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
       // Read the baseband data into the buffer.
-      inputBuffer->byteCount =
-        fread(inputBufferPtr->bufferPtr,2,PCM_BLOCK_SIZE,stdin);
+      inputBufferPtr->sampleCount =
+        fread(&inputBufferPtr->buffer,2,PCM_BLOCK_SIZE,stdin);
 
+      
     } // if
   } // while */
 
