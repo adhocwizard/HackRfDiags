@@ -79,9 +79,7 @@ private:
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
   uint32_t pcmWriterIndex;
   uint32_t pcmReaderIndex;
-  int16_t *pcmBufferRing[PCM_RING_SIZE];
-  int16_t pcmBuffer[PCM_RING_SIZE][PCM_BLOCK_SIZE];
-  pcmBufferEntry_t ring[PCM_RING_SIZE];
+  pcmBufferEntry_t *pcmBufferRing[PCM_RING_SIZE];
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
   // This buffer is used when the live source is idle.

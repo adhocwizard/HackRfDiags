@@ -62,18 +62,6 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   // Indicate that the system is idle.
   streamState = Idle;
 
-  // Populate the ring.
-  for (i = 0; i < PCM_RING_SIZE; i++)
-  {
-    pcmBufferRing[i] = pcmBuffer[i];
-  } // for
-
-  // Make sure the buffer has PCM values of zero amplitude.
-  for (i = 0; i < PCM_BLOCK_SIZE; i++)
-  {
-    zeroPcmBuffer[i] = 0;
-  } // for
-
   // Set the ring index to a sane value.
   pcmWriterIndex = PCM_RING_SIZE - 1;
   pcmReaderIndex = pcmReaderStartIndexTable[pcmWriterIndex];
@@ -415,7 +403,7 @@ void BasebandDataProcessor::getIqData(int8_t *bufferPtr,int32_t byteCount)
 *****************************************************************************/
 int16_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
 {
-  int16_t *bufferPtr;
+  pcmBufferEntry_t  *bufferPtr;
 
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
   // Since the increment is not atomic, this code
@@ -434,7 +422,7 @@ int16_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
    // Retrieve the buffer.
-  bufferPtr = pcmBufferRing[pcmWriterIndex];
+  bufferPtr = &pcmBufferRing[pcmWriterIndex];
 
   // One more buffer produced.
   buffersProduced++;
@@ -482,7 +470,7 @@ int16_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
 int16_t * BasebandDataProcessor::getNextFilledBuffer(void)
 {
   uint32_t ringOutputIndex;
-  int16_t *bufferPtr;
+  pcmBufferEntry_t  *bufferPtr;
   int32_t l;
   int32_t u;
   int32_t lag;
@@ -585,7 +573,7 @@ int16_t * BasebandDataProcessor::getNextFilledBuffer(void)
     } // if
 
     // Retrieve the buffer.
-    bufferPtr = pcmBufferRing[pcmReaderIndex];
+    bufferPtr = &pcmBufferRing[pcmReaderIndex];
 
     // Increment in a modulo manner.
     pcmReaderIndex++;
@@ -630,7 +618,7 @@ int16_t * BasebandDataProcessor::getNextFilledBuffer(void)
 void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
                                                  uint32_t bufferLength)
 {
-  int16_t *inputBufferPtr;
+  pcmBufferEntry_t *inputBufferPtr;
   uint32_t outputBufferLength;
 
   // Retrieve next buffer of PCM data.
@@ -648,8 +636,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Am:
     {
       // Modulate as an AM signal.
-      amModulatorPtr->acceptData(inputBufferPtr,
-                                 PCM_BLOCK_SIZE,
+      amModulatorPtr->acceptData(inputBufferPtr->buffer,
+                                 inputBufferPtr->byteCount * 2,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -658,8 +646,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Fm:
     {
       // Modulate as an FM signal.
-      fmModulatorPtr->acceptData(inputBufferPtr,
-                                 PCM_BLOCK_SIZE,
+      fmModulatorPtr->acceptData(inputBufferPtr->buffer,
+                                 inputBufferPtr->byteCount * 2,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -669,7 +657,7 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     {
       // Modulate as a wideband FM signal.
       wbFmModulatorPtr->acceptData(inputBufferPtr,
-                                   PCM_BLOCK_SIZE,
+                                  inputBufferPtr->byteCount * 2,
                                    bufferPtr,
                                    &outputBufferLength);
       break;
@@ -680,7 +668,7 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     {
       // Modulate as a single sideband signal.
       ssbModulatorPtr->acceptData(inputBufferPtr,
-                                  PCM_BLOCK_SIZE,
+                                  inputBufferPtr->byteCount * 2,
                                   bufferPtr,
                                   &outputBufferLength);
       break;
@@ -835,7 +823,7 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
   BasebandDataProcessor *mePtr;
   size_t count;
-  int16_t *inputBufferPtr;
+  pcmBufferEntry_t *inputBufferPtr;
   fd_set readFds;
   struct timeval timeout;
   int status;
@@ -866,7 +854,9 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
       // Read the baseband data into the buffer.
-      count = fread(inputBufferPtr,2,PCM_BLOCK_SIZE,stdin);
+      inputBuffer->byteCount =
+        fread(inputBufferPtr->bufferPtr,2,PCM_BLOCK_SIZE,stdin);
+
     } // if
   } // while */
 
