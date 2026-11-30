@@ -18,6 +18,12 @@
 // This should be enough buffers to queue up.
 #define PCM_RING_SIZE (16)
 
+struct pcmBufferEntry_t
+{
+  uint32_t length;
+  int16_t buffer[PCM_RING_SIZE][PCM_BLOCK_SIZE];
+};
+
 class BasebandDataProcessor
 {
   public:
@@ -75,6 +81,7 @@ private:
   uint32_t pcmReaderIndex;
   int16_t *pcmBufferRing[PCM_RING_SIZE];
   int16_t pcmBuffer[PCM_RING_SIZE][PCM_BLOCK_SIZE];
+  pcmBufferEntry_t ring[PCM_RING_SIZE];
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
   // This buffer is used when the live source is idle.
