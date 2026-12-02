@@ -5,6 +5,7 @@
 #include <sys/select.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
@@ -39,6 +40,7 @@ TcpServer::TcpServer(
   void (*handlerProcedurePtr)(int socketDescriptor))
 {
   int status, option;
+  int flags;
 
   if (port < 0)
   {
@@ -59,7 +61,7 @@ TcpServer::TcpServer(
   peerConnected = false;
 
   // Create socket.
-  fileDescriptor = socket(PF_INET,SOCK_STREAM | SOCK_NONBLOCK,0);
+  fileDescriptor = socket(PF_INET,SOCK_STREAM,0);
 
   //*******************************************************************
   // If the file descriptor is valid, a socket has been created.  Now
@@ -67,12 +69,28 @@ TcpServer::TcpServer(
   //*******************************************************************
   if (fileDescriptor != -1)
   {
+    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+    // This method of setting a socket to nonblocking
+    // is backward compatible for older kernels.
+    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+    flags = fcntl(fileDescriptor,F_GETFL,0);
+
+    if (flags != -1)
+    {
+      fcntl(fileDescriptor,F_SETFL,flags | O_NONBLOCK);
+    } // if
+    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+
     // This is used for setting socket options.
     option = 1;
 
     // Set up to reuse the port number.
     status = setsockopt(fileDescriptor,SOL_SOCKET,SO_REUSEADDR,
          (char *)&option,sizeof(option));
+
+    if (status != -1)
+    {
+    } // if
 
     if (status != -1)
     {
