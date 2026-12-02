@@ -2,9 +2,14 @@
 // file name: TcpServer.cc
 //**********************************************************************
 
-#include "TcpServer.h"
+#include <sys/select.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <errno.h>
+
+#include "TcpServer.h"
 
 /**************************************************************************
 
@@ -54,7 +59,7 @@ TcpServer::TcpServer(
   peerConnected = false;
 
   // Create socket.
-  fileDescriptor = socket(PF_INET,SOCK_STREAM,0);
+  fileDescriptor = socket(PF_INET,SOCK_STREAM | SOCK_NONBLOCK,0);
 
   //*******************************************************************
   // If the file descriptor is valid, a socket has been created.  Now
@@ -302,6 +307,9 @@ void TcpServer::peerDisconnected(void)
 void TcpServer::serverProcedure(void *arg)
 {
   TcpServer *mePtr;
+  struct timeval timeout;
+  fd_set readFds;
+  int status;
 
   // Save  the pointer to the TcpServer object.
   mePtr = (TcpServer *)arg;
@@ -326,22 +334,34 @@ void TcpServer::serverProcedure(void *arg)
     //************************************************************
     do
     {
-      // Accept the incoming connection.
-      mePtr->connectFileDescriptor =
-         accept(mePtr->fileDescriptor,
-                (sockaddr *)&mePtr->addr,
-                &mePtr->clientAddressLength);
+      // Watch the socket descriptor to see when it has input.
+      FD_ZERO(&readFds);
+      FD_SET(mePtr->fileDescriptor,&readFds);
 
+      // Wait up to 5 milliseconds.
+      timeout.tv_sec = 0;
+      timeout.tv_usec = 5000;
 
-      if (mePtr->connectFileDescriptor == -1)
+      status = select(mePtr->fileDescriptor+1,&readFds,NULL,NULL,&timeout);
+
+      if (status > 0)
       {
-        if (errno == EINTR)
+        // Accept the incoming connection.
+        mePtr->connectFileDescriptor =
+           accept(mePtr->fileDescriptor,
+                  (sockaddr *)&mePtr->addr,
+                  &mePtr->clientAddressLength);
+
+        if (mePtr->connectFileDescriptor == -1)
         {
-          continue;
-        } /* if */
+          if (errno == EINTR)
+          {
+            continue;
+          } // if
+        } // if
       } // if
     } // do
-    while (mePtr->connectFileDescriptor == -1);
+    while ((mePtr->connectFileDescriptor == -1) && (!mePtr->timeToExit));
 
     // Do the appropriate processing for the new connection.
     mePtr->serviceCliConnection();
