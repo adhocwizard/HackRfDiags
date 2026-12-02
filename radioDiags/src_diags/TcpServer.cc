@@ -54,7 +54,7 @@ TcpServer::TcpServer(
   peerConnected = false;
 
   // Create socket.
-  fileDescriptor = socket(PF_INET,SOCK_STREAM,0);
+  fileDescriptor = socket(PF_INET,SOCK_STREAM | SOCK_NONBLOCK,0);
 
   //*******************************************************************
   // If the file descriptor is valid, a socket has been created.  Now
@@ -327,21 +327,20 @@ void TcpServer::serverProcedure(void *arg)
     do
     {
       // Accept the incoming connection.
-      mePtr->connectFileDescriptor =
-         accept(mePtr->fileDescriptor,
-                (sockaddr *)&mePtr->addr,
-                &mePtr->clientAddressLength);
+       mePtr->connectFileDescriptor =
+          accept(mePtr->fileDescriptor,
+                 (sockaddr *)&mePtr->addr,
+                 &mePtr->clientAddressLength);
 
-
-      if (mePtr->connectFileDescriptor == -1)
-      {
-        if (errno == EINTR)
-        {
-          continue;
-        } /* if */
+       if (mePtr->connectFileDescriptor == -1)
+       {
+         if (errno == EINTR)
+         {
+           continue;
+         } /* if */
       } // if
     } // do
-    while (mePtr->connectFileDescriptor == -1);
+    while ((mePtr->connectFileDescriptor == -1) && (!mePtr->timeToExit));
 
     // Do the appropriate processing for the new connection.
     mePtr->serviceCliConnection();

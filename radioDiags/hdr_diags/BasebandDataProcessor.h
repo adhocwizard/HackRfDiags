@@ -103,6 +103,7 @@ private:
   SsbModulator *ssbModulatorPtr;
 
   // Thread support.
+  bool readerRunning;
   bool timeTostopReaderThread;
   pthread_t basebandReaderThread;
   pthread_mutex_t writerLock;

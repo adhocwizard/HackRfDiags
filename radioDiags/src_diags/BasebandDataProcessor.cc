@@ -94,6 +94,9 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   // Indicate that the baseband readeris not requested to stop.
   timeTostopReaderThread = false;
 
+  // INdicate that the baseband reader is not running.
+  readerRunning = false;
+
   // Default to no modulation of the signal
   modulatorMode = None;
 
@@ -380,11 +383,14 @@ void BasebandDataProcessor::stop(void)
     // Notify the baseband reader that it is time to exit.
     timeTostopReaderThread = true;
 
-    // Wait for thread to terminate.
-    pthread_join(basebandReaderThread,0);
+    if (readerRunning)
+    {
+      // Wait for thread to terminate.
+      pthread_join(basebandReaderThread,0);
+    } // if
 
     // Ensure that we're not in a half open condition.
-    networkPtr->peerDisconnected();
+    networkInterfacePtr->peerDisconnected();
 
     // We no longer need this.
     delete networkInterfacePtr;
@@ -888,6 +894,9 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
   // Allow this thread to run.
   mePtr->timeTostopReaderThread  = false;
 
+  // Indicate that the reader is longer running.
+  mePtr->readerRunning = true;
+
   // Set up dor loop entry.
   done = false;
 
@@ -925,6 +934,9 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       } // if
     } // if
   } // while */
+
+  // Indicate that the reader is no longer running.
+  mePtr->readerRunning = false;
 
   fprintf(stderr,"Exiting Baseband Reader.\n");
 
