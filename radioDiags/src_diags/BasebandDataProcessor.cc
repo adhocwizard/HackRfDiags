@@ -109,7 +109,7 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   // Make sure the buffer has PCM values of zero amplitude.
   for (i = 0; i < PCM_BLOCK_SIZE; i++)
   {
-    zeroPcmBuffer.buffer[i] = 0;
+    zeroPcmBuffer.buffer[i] = 64;
   } // for
 
   // Indicate a full buffer.
@@ -923,7 +923,10 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
         read(mePtr->connectSocketDescriptor,
              &inputBufferPtr->buffer,
              PCM_BLOCK_SIZE*2);
-      
+
+      // Convert bytes to 16-bit samples.      
+      inputBufferPtr->sampleCount /= 2;
+
       if (inputBufferPtr->sampleCount == 0)
       {
         // Link partner terminated the connection.
