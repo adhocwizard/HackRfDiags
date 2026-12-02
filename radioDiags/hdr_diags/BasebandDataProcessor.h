@@ -11,6 +11,7 @@
 #include "FmModulator.h"
 #include "WbFmModulator.h"
 #include "SsbModulator.h"
+#include "TcpServer.h"
 
 // This is the size of each PCM buffer.
 #define PCM_BLOCK_SIZE (512)
@@ -60,6 +61,7 @@ private:
   // This method coordinates the modulation process.
   void modulateBasebandData(int8_t *bufferPtr,uint32_t bufferLength);
 
+  static void tcpConnectCallback(int socketDescriptor);
   static void basebandReaderProcedure(void *arg);
 
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
@@ -105,6 +107,9 @@ private:
   pthread_t basebandReaderThread;
   pthread_mutex_t writerLock;
 
+  // Network support.
+  int connectSocketDescriptor;
+  TcpServer *networkInterfacePtr;
 };
 
 #endif // _BASEBANDDATAPROCESSOR_H_H_

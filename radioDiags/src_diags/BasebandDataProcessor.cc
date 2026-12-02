@@ -20,7 +20,45 @@ static int pcmReaderStartIndexTable[PCM_RING_SIZE] =
 {8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7};
 //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
+static BasebandDataProcessor *mePtr;
+
 extern void nprintf(FILE *s,const char *formatPtr, ...);
+
+/**************************************************************************
+
+  Name: tcpConnectCallback
+
+  Purpose: The purpose of this function is to handle remote connection
+  events from a TcpServer object.
+
+  Calling Sequence: connectCallback(socketDescripTor)
+
+  Inputs:
+
+    socketDescripTor - A file descriptor associated with the remote
+    connection.
+
+  Outputs:
+
+    None.
+
+**************************************************************************/
+void BasebandDataProcessor::tcpConnectCallback(int socketDescriptor)
+{
+
+  // The reader procedure needs this.
+  mePtr->connectSocketDescriptor = socketDescriptor;
+
+  // Launch the reader procedure.
+  pthread_create(
+      &mePtr->basebandReaderThread,
+      0,
+      (void *(*)(void *))mePtr->basebandReaderProcedure,
+      0);
+
+  return;
+
+} // tcpConnectCallback
 
 /**************************************************************************
 
@@ -49,6 +87,9 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   fmModulatorPtr = 0;
   wbFmModulatorPtr = 0;
   ssbModulatorPtr = 0;
+
+  // The static functions will need this.
+  mePtr = this;
 
   // Indicate that the baseband readeris not requested to stop.
   timeTostopReaderThread = false;
@@ -302,9 +343,8 @@ void BasebandDataProcessor::start(void)
 
   if (streamState == Idle)
   {
-    // Create the baseband reader thread.
-    pthread_create(&basebandReaderThread,0,
-                   (void *(*)(void *))basebandReaderProcedure,this);
+    // Instatiate a TCP server object.
+    networkInterfacePtr = new TcpServer(36000,tcpConnectCallback);
 
     // Indicate that the system is streaming.
     streamState = Running;
@@ -342,6 +382,12 @@ void BasebandDataProcessor::stop(void)
 
     // Wait for thread to terminate.
     pthread_join(basebandReaderThread,0);
+
+    // Ensure that we're not in a half open condition.
+    networkPtr->peerDisconnected();
+
+    // We no longer need this.
+    delete networkInterfacePtr;
 
     // Indicate that the system is no longer streaming.
     streamState = Idle;
@@ -830,7 +876,7 @@ void BasebandDataProcessor::displayInternalInformation(void)
 *****************************************************************************/
 void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
-  BasebandDataProcessor *mePtr;
+  bool done;
   size_t count;
   pcmBufferEntry_t *inputBufferPtr;
   fd_set readFds;
@@ -839,34 +885,44 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 
   fprintf(stderr,"Entering Baseband Reader.\n");
 
-  // Save the pointer to the object.
-  mePtr = (BasebandDataProcessor *)argPtr;
-
   // Allow this thread to run.
   mePtr->timeTostopReaderThread  = false;
 
-  while (!mePtr->timeTostopReaderThread)
+  // Set up dor loop entry.
+  done = false;
+
+  while ((!done) && (!mePtr->timeTostopReaderThread))
   {
-    // Watch stdin (fd 0) to see when it has input.
+    // Watch the nettwork file descriptor to see when it has input.
     FD_ZERO(&readFds);
-    FD_SET(0,&readFds);
+    FD_SET(mePtr->connectSocketDescriptor,&readFds);
 
     // Wait up to 5 milliseconds.
     timeout.tv_sec = 0;
     timeout.tv_usec = 5000;
 
-    status = select(1,&readFds,NULL,NULL,&timeout);
+    status = select(mePtr->connectSocketDescriptor+1,
+                    &readFds,NULL,NULL,&timeout);
 
     if (status > 0)
     {
       // Data is available, so retrieve the next buffer from the ring.
       inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
-      // Read the baseband data into the buffer.
+      // Read the PCM data into the buffer.
       inputBufferPtr->sampleCount =
-        fread(&inputBufferPtr->buffer,2,PCM_BLOCK_SIZE,stdin);
-
+        read(mePtr->connectSocketDescriptor,
+             &inputBufferPtr->buffer,
+             PCM_BLOCK_SIZE*2);
       
+      if (inputBufferPtr->sampleCount == 0)
+      {
+        // Link partner terminated the connection.
+        mePtr->networkInterfacePtr->peerDisconnected();
+
+        // Bail out of while loop.
+        done = true;
+      } // if
     } // if
   } // while */
 
