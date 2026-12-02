@@ -865,9 +865,6 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
       // Read the baseband data into the buffer.
       inputBufferPtr->sampleCount =
         fread(&inputBufferPtr->buffer,2,PCM_BLOCK_SIZE,stdin);
-
-      // Convert bytes to 16-bit samples.
-      inputBufferPtr->sampleCount /= 2;
       
     } // if
   } // while */
