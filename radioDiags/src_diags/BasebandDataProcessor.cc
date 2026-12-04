@@ -389,6 +389,9 @@ void BasebandDataProcessor::stop(void)
 
     if (readerRunning)
     {
+      // Handle the case where the thread is blocked on a recv() call.
+      shutdown(connectSocketDescriptor,SHUT_RDWR);
+
       // Wait for thread to terminate.
       pthread_join(basebandReaderThread,0);
     } // if
