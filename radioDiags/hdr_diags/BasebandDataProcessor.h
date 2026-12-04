@@ -92,6 +92,7 @@ private:
   uint32_t buffersConsumed;
   uint32_t pcmBlocksDropped;
   uint32_t pcmBlocksAdded;
+  uint32_t filledBufferRetrievalCount;
 
   // The modulator operating mode.
   modulatorType modulatorMode;

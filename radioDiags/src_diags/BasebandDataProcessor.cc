@@ -21,6 +21,7 @@ static int pcmReaderStartIndexTable[PCM_RING_SIZE] =
 //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
 static BasebandDataProcessor *mePtr;
+static uint32_t filledCount = 0;
 
 extern void nprintf(FILE *s,const char *formatPtr, ...);
 
@@ -90,6 +91,9 @@ BasebandDataProcessor::BasebandDataProcessor(void)
 
   // The static functions will need this.
   mePtr = this;
+
+  // Allow the filled buffer adjustment salgorithm to run the first time.
+  filledBufferRetrievalCount = 0;
 
   // Indicate that the baseband readeris not requested to stop.
   timeTostopReaderThread = false;
@@ -537,77 +541,87 @@ pcmBufferEntry_t * BasebandDataProcessor::getNextFilledBuffer(void)
   int32_t lag;
   int32_t decrementerIndex;
 
-
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
   // Since the increment of pcmWriterIndex is not
   // atomic, this code segment needs to be locked
   // since the reader thread accesses the
   // pcmWriterIndex.
+  // Note, that this algorithm is only run when a
+  // when PCM samples are read from the TCP socket.
+  // Presently, 8 blocks of PCM data are read,
+  // hence, the adjustment algorithm is run only
+  // once out of 8 times.
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-  // Acquire the writer lock.
-  pthread_mutex_lock(&writerLock);
-
-  // Grab upper limit for the lag calculation.
-  u = (int32_t)pcmWriterIndex;
-
-  // Release the writer lock.
-  pthread_mutex_unlock(&writerLock);
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-
-  // Grab the lower limit for the lag calculation.
-  l = (int32_t)pcmReaderIndex;
-
-  if (u < l)
+  if (filledBufferRetrievalCount == 0)
   {
-    u += PCM_RING_SIZE - 1;
-  } // if
+    // Acquire the writer lock.
+    pthread_mutex_lock(&writerLock);
 
-  // Compute how far behind the reader is than the writer.
-  lag = u - l;
+    // Grab upper limit for the lag calculation.
+    u = (int32_t)pcmWriterIndex;
 
-  if (lag > 10)
-  {
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // This block of code performs a modulo addition so
-    // that the current PCM block is dropped in order to
-    // prevent an overrun of the circular ring.
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // Increment in a modulo manner to drop buffers.
-    pcmReaderIndex++;
-    pcmReaderIndex %= PCM_RING_SIZE;
+    // Release the writer lock.
+    pthread_mutex_unlock(&writerLock);
+    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
-    // Update the statistic.
-    pcmBlocksDropped++;
-  } // if
-  else
-  {
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // This block of code performs a modulo subtraction so
-    // that the PCM reader index can be properly adjusted.
-    // The case that is handled is when the transmitter
-    // is sending information out faster than the arrival
-    // rate of the PCM samples.  The strategy is to send
-    // the previous PCM block as filler.  This prevents an
-    // underrun of data.
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    if (lag < 6)
+    // Grab the lower limit for the lag calculation.
+    l = (int32_t)pcmReaderIndex;
+
+    if (u < l)
     {
-      // We need a signed value for the next calculations.
-      decrementerIndex = (int32_t)pcmReaderIndex - 1;
-
-      if (decrementerIndex < 0)
-      {
-        // Wrap in a modulo manner.
-        decrementerIndex += PCM_RING_SIZE;
-      } // if
-
-      // Adjust the index to resend the previous PCM block.
-      pcmReaderIndex = (uint32_t)decrementerIndex;
-
-      // Adjust the statistic.
-      pcmBlocksAdded++;
+      u += PCM_RING_SIZE - 1;
     } // if
-  } // else
+
+    // Compute how far behind the reader is than the writer.
+    lag = u - l;
+
+    if (lag > 10)
+    {
+      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+      // This block of code performs a modulo addition so
+      // that the current PCM block is dropped in order to
+      // prevent an overrun of the circular ring.
+      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+      // Increment in a modulo manner to drop buffers.
+      pcmReaderIndex++;
+      pcmReaderIndex %= PCM_RING_SIZE;
+
+      // Update the statistic.
+      pcmBlocksDropped++;
+    } // if
+    else
+    {
+      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+      // This block of code performs a modulo subtraction so
+      // that the PCM reader index can be properly adjusted.
+      // The case that is handled is when the transmitter
+      // is sending information out faster than the arrival
+      // rate of the PCM samples.  The strategy is to send
+      // the previous PCM block as filler.  This prevents an
+      // underrun of data.
+      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
+      if (lag < 6)
+      {
+        // We need a signed value for the next calculations.
+        decrementerIndex = (int32_t)pcmReaderIndex - 1;
+
+        if (decrementerIndex < 0)
+        {
+          // Wrap in a modulo manner.
+          decrementerIndex += PCM_RING_SIZE;
+        } // if
+
+        // Adjust the index to resend the previous PCM block.
+        pcmReaderIndex = (uint32_t)decrementerIndex;
+
+        // Adjust the statistic.
+        pcmBlocksAdded++;
+      } // if
+    } // else
+  } // if
+
+  // Increment modulo 8;
+  filledBufferRetrievalCount = (filledBufferRetrievalCount + 1) % 8;
 
   if (streamState == Running)
   {
@@ -884,6 +898,9 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
   bool done;
   size_t count;
+  uint32_t i;
+  uint8_t *receiveBufferPtr;
+  uint8_t receiveBuffer[PCM_BLOCK_SIZE*2*8];
   pcmBufferEntry_t *inputBufferPtr;
   fd_set readFds;
   struct timeval timeout;
@@ -892,7 +909,7 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
   fprintf(stderr,"Entering Baseband Reader.\n");
 
   // Allow this thread to run.
-  mePtr->timeTostopReaderThread  = false;
+  mePtr->timeTostopReaderThread = false;
 
   // Indicate that the reader is longer running.
   mePtr->readerRunning = true;
@@ -915,19 +932,29 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 
     if (status > 0)
     {
-      // Data is available, so retrieve the next buffer from the ring.
-      inputBufferPtr = mePtr->getNextUnfilledBuffer();
+      count = recv(mePtr->connectSocketDescriptor,
+                   receiveBuffer,
+                   PCM_BLOCK_SIZE*2*8,
+                   MSG_WAITALL);
 
-      // Read the PCM data into the buffer.
-      inputBufferPtr->sampleCount =
-        read(mePtr->connectSocketDescriptor,
-             &inputBufferPtr->buffer,
-             PCM_BLOCK_SIZE*2);
+      // Reference the beginning of the input buffer.
+      receiveBufferPtr = receiveBuffer;
 
-      // Convert bytes to 16-bit samples.      
-      inputBufferPtr->sampleCount /= 2;
+      for (i = 0; i < 8; i++)
+      {
+        // Retrieve the next buffer from the ring.
+        inputBufferPtr = mePtr->getNextUnfilledBuffer();
 
-      if (inputBufferPtr->sampleCount == 0)
+        memcpy(inputBufferPtr->buffer,receiveBufferPtr,PCM_BLOCK_SIZE*2);
+
+        // We want the number of samples read.
+        inputBufferPtr->sampleCount = PCM_BLOCK_SIZE;
+
+        // Advance to the next received block of data.
+        receiveBufferPtr += (PCM_BLOCK_SIZE*2);
+      } // for
+
+      if (count == 0)
       {
         // Link partner terminated the connection.
         mePtr->networkInterfacePtr->peerDisconnected();
