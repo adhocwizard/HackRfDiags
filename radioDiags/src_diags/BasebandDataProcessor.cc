@@ -8,17 +8,8 @@
 #include <unistd.h>
 #include <string.h>
 
+#include "CircularBuffer.h"
 #include "BasebandDataProcessor.h"
-
-//_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-// This table is used for computing the starting index of the
-// ringOutputIndex when transmission is initially started.
-// We want the initial of the output index to lag the input
-// index by by a 8 entries to provide a pipeline.
-//_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-static int pcmReaderStartIndexTable[PCM_RING_SIZE] =
-{8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7};
-//_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
 
 extern void nprintf(FILE *s,const char *formatPtr, ...);
 
@@ -56,30 +47,14 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   // Default to no modulation of the signal
   modulatorMode = None;
 
-  // Indicate that the transmit ring reader is not synchronized..
-  synchronized = false;
-
   // Indicate that the system is idle.
   streamState = Idle;
 
-  // Make sure the buffer has PCM values of zero amplitude.
-  for (i = 0; i < PCM_BLOCK_SIZE; i++)
-  {
-    zeroPcmBuffer.buffer[i] = 0;
-  } // for
+  // Instatiate a circular buffer object.
+  circularBufferPtr = new CircularBuffer(PCM_BLOCK_SIZE*2*32);
 
-  // Indicate a full buffer.
-  zeroPcmBuffer.sampleCount = PCM_BLOCK_SIZE;
-
-  // Set the ring index to a sane value.
-  pcmWriterIndex = PCM_RING_SIZE - 1;
-  pcmReaderIndex = pcmReaderStartIndexTable[pcmWriterIndex];
-
-  // Clear statistics.
-  buffersProduced = 0;
-  buffersConsumed = 0;
-  pcmBlocksDropped = 0;
-  pcmBlocksAdded = 0;
+  // This will be used when retrieving PCM data from the circular buffer.
+  inputBufferPtr = inputBuffer;
 
   // Initialize weiter lock.
   pthread_mutex_init(&writerLock,0);
@@ -114,6 +89,11 @@ BasebandDataProcessor::~BasebandDataProcessor()
 
   // Destroy writer lock.
   pthread_mutex_destroy(&writerLock);
+
+  if (circularBufferPtr != NULL)
+  {
+    delete circularBufferPtr;
+  } // if
 
   return; 
 
@@ -340,14 +320,14 @@ void BasebandDataProcessor::stop(void)
     // Notify the baseband reader that it is time to exit.
     timeTostopReaderThread = true;
 
-    // Wait for thread to terminate.
-    pthread_join(basebandReaderThread,0);
+    if (readerRunning)
+    {
+      // Wait for thread to terminate.
+      pthread_join(basebandReaderThread,0);
+    } // if
 
     // Indicate that the system is no longer streaming.
     streamState = Idle;
-
-    // Indicate that the transmit ring reader is not synchronized..
-    synchronized = false;
   } // if
 
   return;
@@ -385,222 +365,6 @@ void BasebandDataProcessor::getIqData(int8_t *bufferPtr,int32_t byteCount)
  
 } // getIqData
 
-/*****************************************************************************
-
-  Name: getNextUnfilledBuffer
-
-  Purpose: The purpose of this function is to retrieve the next unfilled
-  buffer from the ring and advance the ring index.  This method is used
-  by the modulation method.
-
-  Note that since the increment of the pcmWriterIndex is not atotomic, due
-  to the fact that it is an increment followed by a modulo operation,
-  access to this variable is protected to avoid race conditions.  For
-  example, after the increment of pcmWriterIndex, before the modulo
-  operation, it would index past the bounds of the ring buffer.
-
-  Calling Sequence: bufferPtr = getNextUnfilledBuffer()
-
-  Inputs:
-
-    None.
-
-  Outputs:
-
-    bufferPtr - A pointer to a block of data to be filled with data.
-
-*****************************************************************************/
-pcmBufferEntry_t * BasebandDataProcessor::getNextUnfilledBuffer(void)
-{
-  pcmBufferEntry_t  *bufferPtr;
-
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-  // Since the increment is not atomic, this code
-  // segment needs to be locked since the reader
-  // thread accesses the pcmWriterIndex.
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-  // Acquire the writer lock.
-  pthread_mutex_lock(&writerLock);
-
-  // Increment in a modulo manner.
-  pcmWriterIndex++;
-  pcmWriterIndex %= PCM_RING_SIZE;
-
-  // Release the writer lock.
-  pthread_mutex_unlock(&writerLock);
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-
-   // Retrieve the buffer.
-  bufferPtr = &pcmBufferRing[pcmWriterIndex];
-
-  // One more buffer produced.
-  buffersProduced++;
-
-  return (bufferPtr);
-
-} // getNextUnfilledBuffer
-
-/*****************************************************************************
-
-  Name: getNextFilledBuffer
-
-  Purpose: The purpose of this function is to retrieve the next filled
-  buffer from the ring and advance the ring index.  Note that if the
-  streaming state is not set to Running, a default buffer will be
-  referenced, and no other actions will be performed.
-
-  This function also handles the cases such that either the PCM arrival
-  rate is higher than the departure rate (dictated by the transmit callback
-  rate) or when the PCM arrival rate is lower than the departure rate (also
-  dictated by the transmit callback rate).  For the case when the arrival
-  rate is higher than the departure rate, PCM blocks are dropped in order
-  to compensate for the rate mismatch.  For the case when the arrival rate
-  is lower than the departure rate. the previous block of PCM data is resent
-  in order to compensate for the rate mismatch.  This prevents PCM data
-  overruns or underruns.
-
-  Note that since the increment of the pcmWriterIndex is not atotomic, due
-  to the fact that it is an increment followed by a modulo operation,
-  access to this variable is protected to avoid race conditions.  For
-  example, after the increment of pcmWriterIndex, before the modulo
-  operation, it would index past the bounds of the ring buffer.
-
-  Calling Sequence: bufferPtr = getNextFilledBuffer()
-
-  Inputs:
-
-    None.
-
-  Outputs:
-
-    bufferPtr - A pointer to a block of data.
-
-*****************************************************************************/
-pcmBufferEntry_t * BasebandDataProcessor::getNextFilledBuffer(void)
-{
-  uint32_t ringOutputIndex;
-  pcmBufferEntry_t  *bufferPtr;
-  int32_t l;
-  int32_t u;
-  int32_t lag;
-  int32_t decrementerIndex;
-
-
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-  // Since the increment of pcmWriterIndex is not
-  // atomic, this code segment needs to be locked
-  // since the reader thread accesses the
-  // pcmWriterIndex.
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-  // Acquire the writer lock.
-  pthread_mutex_lock(&writerLock);
-
-  // Grab upper limit for the lag calculation.
-  u = (int32_t)pcmWriterIndex;
-
-  // Release the writer lock.
-  pthread_mutex_unlock(&writerLock);
-  //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-
-  // Grab the lower limit for the lag calculation.
-  l = (int32_t)pcmReaderIndex;
-
-  if (u < l)
-  {
-    u += PCM_RING_SIZE - 1;
-  } // if
-
-  // Compute how far behind the reader is than the writer.
-  lag = u - l;
-
-  if (lag > 10)
-  {
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // This block of code performs a modulo addition so
-    // that the current PCM block is dropped in order to
-    // prevent an overrun of the circular ring.
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // Increment in a modulo manner to drop buffers.
-    pcmReaderIndex++;
-    pcmReaderIndex %= PCM_RING_SIZE;
-
-    // Update the statistic.
-    pcmBlocksDropped++;
-  } // if
-  else
-  {
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    // This block of code performs a modulo subtraction so
-    // that the PCM reader index can be properly adjusted.
-    // The case that is handled is when the transmitter
-    // is sending information out faster than the arrival
-    // rate of the PCM samples.  The strategy is to send
-    // the previous PCM block as filler.  This prevents an
-    // underrun of data.
-    //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    if (lag < 6)
-    {
-      // We need a signed value for the next calculations.
-      decrementerIndex = (int32_t)pcmReaderIndex - 1;
-
-      if (decrementerIndex < 0)
-      {
-        // Wrap in a modulo manner.
-        decrementerIndex += PCM_RING_SIZE;
-      } // if
-
-      // Adjust the index to resend the previous PCM block.
-      pcmReaderIndex = (uint32_t)decrementerIndex;
-
-      // Adjust the statistic.
-      pcmBlocksAdded++;
-    } // if
-  } // else
-
-  if (streamState == Running)
-  {
-    if (!synchronized)
-    {
-      // Transition since we only want to synchronize once.
-      synchronized = true;
-
-      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-      // Since the increment of pcmWriterIndex is not
-      // atomic, this code segment needs to be locked
-      // since the reader thread accesses the
-      // pcmWriterIndex.
-      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-      // Acquire the writer lock.
-      pthread_mutex_lock(&writerLock);
-
-      // Synchronize the reader index to the writer index.
-      pcmReaderIndex = pcmReaderStartIndexTable[pcmWriterIndex];
-
-      // Release the writer lock.
-      pthread_mutex_unlock(&writerLock);
-      //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
-    } // if
-
-    // Retrieve the buffer.
-    bufferPtr = &pcmBufferRing[pcmReaderIndex];
-
-    // Increment in a modulo manner.
-    pcmReaderIndex++;
-    pcmReaderIndex %= PCM_RING_SIZE;
-
-    // One more buffer consumed.
-    buffersConsumed++;
-  } // if
-  else
-  {
-    // Set the buffer pointer to something sane.
-    bufferPtr = &zeroPcmBuffer;
-  } // else
-
-  return (bufferPtr);
-
-} // getNextFilledBuffer
-
 /**************************************************************************
 
   Name: modulateBasebandData
@@ -627,11 +391,11 @@ pcmBufferEntry_t * BasebandDataProcessor::getNextFilledBuffer(void)
 void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
                                                  uint32_t bufferLength)
 {
-  pcmBufferEntry_t *inputBufferPtr;
+  uint32_t count;
   uint32_t outputBufferLength;
 
-  // Retrieve next buffer of PCM data.
-  inputBufferPtr = getNextFilledBuffer();
+  // Retrieve the data.
+  count = circularBufferPtr->readData(&inputBufferPtr,1024,0);
 
   switch (modulatorMode)
   {
@@ -645,8 +409,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Am:
     {
       // Modulate as an AM signal.
-      amModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                 inputBufferPtr->sampleCount,
+      amModulatorPtr->acceptData((int16_t *)inputBuffer,
+                                 count/2,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -655,8 +419,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Fm:
     {
       // Modulate as an FM signal.
-      fmModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                 inputBufferPtr->sampleCount,
+      fmModulatorPtr->acceptData((int16_t *)inputBuffer,
+                                 count/2,
                                  bufferPtr,
                                  &outputBufferLength);
       break;
@@ -665,8 +429,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case WbFm:
     {
       // Modulate as a wideband FM signal.
-      wbFmModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                   inputBufferPtr->sampleCount,
+      wbFmModulatorPtr->acceptData((int16_t *)inputBuffer,
+                                   count/2,
                                    bufferPtr,
                                    &outputBufferLength);
       break;
@@ -676,8 +440,8 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
     case Usb:
     {
       // Modulate as a single sideband signal.
-      ssbModulatorPtr->acceptData(inputBufferPtr->buffer,
-                                  inputBufferPtr->sampleCount,
+      ssbModulatorPtr->acceptData((int16_t *)inputBuffer,
+                                  count/2,
                                   bufferPtr,
                                   &outputBufferLength);
       break;
@@ -713,6 +477,11 @@ void BasebandDataProcessor::modulateBasebandData(int8_t *bufferPtr,
 **************************************************************************/
 void BasebandDataProcessor::displayInternalInformation(void)
 {
+  char *displayBufferPtr;
+  char displayBuffer[32768];
+
+  // Reference the buffer.
+  displayBufferPtr = displayBuffer;
 
   nprintf(stderr,"\n--------------------------------------------\n");
   nprintf(stderr,"Baseband Data Processor Internal Information\n");
@@ -740,23 +509,9 @@ void BasebandDataProcessor::displayInternalInformation(void)
     } // case
   } // switch
 
-  nprintf(stderr,"Synchronization State  : ");
-
-  if (synchronized)
-  {
-    nprintf(stderr,"Synchronized\n");
-  } // if
-  else
-  {
-    nprintf(stderr,"Unsynchronized\n");
-  } // else
-
-  nprintf(stderr,"PCM Writer Index       : %u\n",pcmWriterIndex);
-  nprintf(stderr,"PCM Reader Index       : %u\n",pcmReaderIndex);
-  nprintf(stderr,"Buffers Produced       : %u\n",buffersProduced);
-  nprintf(stderr,"Buffers Consumed       : %u\n",buffersConsumed);
-  nprintf(stderr,"PCM Blocks Dropped     : %u\n",pcmBlocksDropped);
-  nprintf(stderr,"PCM Blocks Added       : %u\n",pcmBlocksAdded);
+  // Retrieve statistics text, and display it.
+  circularBufferPtr->displayInternalInformation(&displayBufferPtr);
+  nprintf(stderr,"%s",displayBuffer);
 
   nprintf(stderr,"Modulator Mode         : ");
 
@@ -831,8 +586,9 @@ void BasebandDataProcessor::displayInternalInformation(void)
 void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
   BasebandDataProcessor *mePtr;
+  bool done;
   size_t count;
-  pcmBufferEntry_t *inputBufferPtr;
+  uint8_t receiveBuffer[PCM_BLOCK_SIZE*2*8];
   fd_set readFds;
   struct timeval timeout;
   int status;
@@ -845,7 +601,13 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
   // Allow this thread to run.
   mePtr->timeTostopReaderThread  = false;
 
-  while (!mePtr->timeTostopReaderThread)
+  // Indicate that the reader is longer running.
+  mePtr->readerRunning = true;
+
+  // Set up dor loop entry.
+  done = false;
+
+  while ((!done) && (!mePtr->timeTostopReaderThread))
   {
     // Watch stdin (fd 0) to see when it has input.
     FD_ZERO(&readFds);
@@ -859,15 +621,25 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 
     if (status > 0)
     {
-      // Data is available, so retrieve the next buffer from the ring.
-      inputBufferPtr = mePtr->getNextUnfilledBuffer();
-
       // Read the baseband data into the buffer.
-      inputBufferPtr->sampleCount =
-        fread(&inputBufferPtr->buffer,2,PCM_BLOCK_SIZE,stdin);
-      
+      count =
+        fread(receiveBuffer,2,PCM_BLOCK_SIZE*8,stdin);
+
+      if (count == 0)
+      {
+        // Bail out of while loop.
+        done = true;
+      } // if
+      else
+      {
+        // Copy the data to the circular buffer.
+        mePtr->circularBufferPtr->writeData(receiveBuffer,count*2);
+      } // else
     } // if
   } // while */
+
+  // Indicate that the reader is no longer running.
+  mePtr->readerRunning = false;
 
   fprintf(stderr,"Exiting Baseband Reader.\n");
 
