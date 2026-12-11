@@ -11,6 +11,7 @@
 #include "FmModulator.h"
 #include "WbFmModulator.h"
 #include "SsbModulator.h"
+#include "TcpServer.h"
 #include "CircularBuffer.h"
 
 // This is the size of each PCM buffer.
@@ -46,6 +47,7 @@ private:
   // This method coordinates the modulation process.
   void modulateBasebandData(int8_t *bufferPtr,uint32_t bufferLength);
 
+  static void tcpConnectCallback(int socketDescriptor);
   static void basebandReaderProcedure(void *arg);
 
   //_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/_/
@@ -73,6 +75,10 @@ private:
   CircularBuffer *circularBufferPtr;
   uint8_t *inputBufferPtr;
   uint8_t inputBuffer[PCM_BLOCK_SIZE*2];
+
+  // Network support.
+  int connectSocketDescriptor;
+  TcpServer *networkInterfacePtr;
 };
 
 #endif // _BASEBANDDATAPROCESSOR_H_H_

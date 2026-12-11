@@ -11,7 +11,45 @@
 #include "CircularBuffer.h"
 #include "BasebandDataProcessor.h"
 
+static BasebandDataProcessor *mePtr;
+
 extern void nprintf(FILE *s,const char *formatPtr, ...);
+
+/**************************************************************************
+
+  Name: tcpConnectCallback
+
+  Purpose: The purpose of this function is to handle remote connection
+  events from a TcpServer object.
+
+  Calling Sequence: connectCallback(socketDescripTor)
+
+  Inputs:
+
+    socketDescripTor - A file descriptor associated with the remote
+    connection.
+
+  Outputs:
+
+    None.
+
+**************************************************************************/
+void BasebandDataProcessor::tcpConnectCallback(int socketDescriptor)
+{
+
+  // The reader procedure needs this.
+  mePtr->connectSocketDescriptor = socketDescriptor;
+
+  // Launch the reader procedure.
+  pthread_create(
+      &mePtr->basebandReaderThread,
+      0,
+      (void *(*)(void *))mePtr->basebandReaderProcedure,
+      0);
+
+  return;
+
+} // tcpConnectCallback
 
 /**************************************************************************
 
@@ -41,8 +79,14 @@ BasebandDataProcessor::BasebandDataProcessor(void)
   wbFmModulatorPtr = 0;
   ssbModulatorPtr = 0;
 
+  // The static functions will need this.
+  mePtr = this;
+
   // Indicate that the baseband readeris not requested to stop.
   timeTostopReaderThread = false;
+
+  // INdicate that the baseband reader is not running.
+  readerRunning = false;
 
   // Default to no modulation of the signal
   modulatorMode = None;
@@ -282,9 +326,8 @@ void BasebandDataProcessor::start(void)
 
   if (streamState == Idle)
   {
-    // Create the baseband reader thread.
-    pthread_create(&basebandReaderThread,0,
-                   (void *(*)(void *))basebandReaderProcedure,this);
+    // Instatiate a TCP server object.
+    networkInterfacePtr = new TcpServer(36000,tcpConnectCallback);
 
     // Indicate that the system is streaming.
     streamState = Running;
@@ -322,9 +365,18 @@ void BasebandDataProcessor::stop(void)
 
     if (readerRunning)
     {
+      // Handle the case where the thread is blocked on a recv() call.
+      shutdown(connectSocketDescriptor,SHUT_RDWR);
+
       // Wait for thread to terminate.
       pthread_join(basebandReaderThread,0);
     } // if
+
+    // Ensure that we're not in a half open condition.
+    networkInterfacePtr->peerDisconnected();
+
+    // We no longer need this.
+    delete networkInterfacePtr;
 
     // Indicate that the system is no longer streaming.
     streamState = Idle;
@@ -585,9 +637,9 @@ void BasebandDataProcessor::displayInternalInformation(void)
 *****************************************************************************/
 void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 {
-  BasebandDataProcessor *mePtr;
   bool done;
   size_t count;
+  uint32_t i;
   uint8_t receiveBuffer[PCM_BLOCK_SIZE*2*8];
   fd_set readFds;
   struct timeval timeout;
@@ -595,11 +647,8 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 
   fprintf(stderr,"Entering Baseband Reader.\n");
 
-  // Save the pointer to the object.
-  mePtr = (BasebandDataProcessor *)argPtr;
-
   // Allow this thread to run.
-  mePtr->timeTostopReaderThread  = false;
+  mePtr->timeTostopReaderThread = false;
 
   // Indicate that the reader is longer running.
   mePtr->readerRunning = true;
@@ -609,31 +658,36 @@ void BasebandDataProcessor::basebandReaderProcedure(void *argPtr)
 
   while ((!done) && (!mePtr->timeTostopReaderThread))
   {
-    // Watch stdin (fd 0) to see when it has input.
+    // Watch the nettwork file descriptor to see when it has input.
     FD_ZERO(&readFds);
-    FD_SET(0,&readFds);
+    FD_SET(mePtr->connectSocketDescriptor,&readFds);
 
     // Wait up to 5 milliseconds.
     timeout.tv_sec = 0;
     timeout.tv_usec = 5000;
 
-    status = select(1,&readFds,NULL,NULL,&timeout);
+    status = select(mePtr->connectSocketDescriptor+1,
+                    &readFds,NULL,NULL,&timeout);
 
     if (status > 0)
     {
-      // Read the baseband data into the buffer.
-      count =
-        fread(receiveBuffer,2,PCM_BLOCK_SIZE*8,stdin);
+      count = recv(mePtr->connectSocketDescriptor,
+                   receiveBuffer,
+                   PCM_BLOCK_SIZE*2*8,
+                   MSG_WAITALL);
 
       if (count == 0)
       {
+        // Link partner terminated the connection.
+        mePtr->networkInterfacePtr->peerDisconnected();
+
         // Bail out of while loop.
         done = true;
       } // if
       else
       {
         // Copy the data to the circular buffer.
-        mePtr->circularBufferPtr->writeData(receiveBuffer,count*2);
+        mePtr->circularBufferPtr->writeData(receiveBuffer,count);
       } // else
     } // if
   } // while */
